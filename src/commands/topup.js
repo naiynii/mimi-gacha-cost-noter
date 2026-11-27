@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder } = require('discord.js');
+const { SlashCommandBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, ActionRowBuilder, ButtonBuilder, LabelBuilder, StringSelectMenuBuilder } = require('discord.js');
 const { v4: uuidv4 } = require('uuid'); // Need to install uuid
 const sheets = require('../utils/googleSheets');
 
@@ -31,6 +31,18 @@ module.exports = {
 
   async execute(interaction) {
     const gameName = interaction.options.getString('game');
+
+    // Load the shop list before building the modal (cached for 60s so this stays within Discord's 3s limit)
+    let shops;
+    try {
+      shops = await sheets.getShops();
+    } catch (error) {
+      console.error('Error loading shops:', error);
+      return interaction.reply({ content: '❌ แงง... เมมเปิดรายชื่อร้านเติมไม่ได้มิว! ผู้บุกเบิกลองใหม่อีกครั้งนะมิว~ (Database Error)', ephemeral: true });
+    }
+    if (shops.length === 0) {
+      return interaction.reply({ content: '❌ มิว! เมมยังไม่มีรายชื่อร้านเติมเลย ผู้บุกเบิกช่วยเพิ่มร้านลงในชีตก่อนนะมิว~', ephemeral: true });
+    }
     
     // Safely truncate game name to fit Discord's 100 char limit for customId (topup_modal_ is 12 chars, and |${interaction.id} is ~20 chars)
     // Convert to array to handle emojis (surrogate pairs) properly without cutting them in half
@@ -47,7 +59,6 @@ module.exports = {
     // 1. Total Amount
     const amountInput = new TextInputBuilder()
       .setCustomId('input_amount')
-      .setLabel('จำนวนเงินที่เปย์ไป (THB)')
       .setStyle(TextInputStyle.Short)
       .setPlaceholder('เช่น 3700')
       .setRequired(true);
@@ -55,7 +66,6 @@ module.exports = {
     // 2. Date
     const dateInput = new TextInputBuilder()
       .setCustomId('input_date')
-      .setLabel('วันที่ทำการเติม')
       .setStyle(TextInputStyle.Short)
       .setPlaceholder('เว้นว่างไว้สำหรับวันนี้มิว! (เช่น 5/9/26 หรือ 12/04/2026)')
       .setRequired(false);
@@ -63,7 +73,6 @@ module.exports = {
     // 3. Items Detail
     const itemsInput = new TextInputBuilder()
       .setCustomId('input_items')
-      .setLabel('รายละเอียดของที่ได้มา')
       .setStyle(TextInputStyle.Paragraph)
       .setPlaceholder('เช่น พรแห่งดวงจันทร์ 150, แพ็กใหญ่ 3550')
       .setRequired(true);
@@ -71,16 +80,24 @@ module.exports = {
     // 4. Remark
     const remarkInput = new TextInputBuilder()
       .setCustomId('input_remark')
-      .setLabel('หมายเหตุเพิ่มเติม (ถ้ามี)')
       .setStyle(TextInputStyle.Short)
       .setPlaceholder('บันทึกความรู้สึกเพิ่มเติมให้เมมจดได้นะมิว!')
       .setRequired(false);
 
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(amountInput),
-      new ActionRowBuilder().addComponents(dateInput),
-      new ActionRowBuilder().addComponents(itemsInput),
-      new ActionRowBuilder().addComponents(remarkInput)
+    // 5. Shop (no default option, so the user must pick one)
+    const shopSelect = new StringSelectMenuBuilder()
+      .setCustomId('input_shop')
+      .setPlaceholder('เลือกร้านที่ผู้บุกเบิกเติมมาให้เมมหน่อยนะมิว~')
+      .setRequired(true)
+      .addOptions(shops.slice(0, 25).map(shop => ({ label: shop, value: shop })));
+
+    // Text inputs inside ActionRows are deprecated in discord.js 14.26, so every field goes in a Label
+    modal.addLabelComponents(
+      new LabelBuilder().setLabel('จำนวนเงินที่เปย์ไป (THB)').setTextInputComponent(amountInput),
+      new LabelBuilder().setLabel('วันที่ทำการเติม').setTextInputComponent(dateInput),
+      new LabelBuilder().setLabel('รายละเอียดของที่ได้มา').setTextInputComponent(itemsInput),
+      new LabelBuilder().setLabel('หมายเหตุเพิ่มเติม (ถ้ามี)').setTextInputComponent(remarkInput),
+      new LabelBuilder().setLabel('ร้านเติม').setStringSelectMenuComponent(shopSelect)
     );
 
     // Show modal
@@ -93,6 +110,7 @@ module.exports = {
     const dateStr = interaction.fields.getTextInputValue('input_date');
     const itemsStr = interaction.fields.getTextInputValue('input_items');
     const remarkStr = interaction.fields.getTextInputValue('input_remark');
+    const shopName = interaction.fields.getStringSelectValues('input_shop')[0];
     
     // Extract game name from the custom ID
     const customIdParts = interaction.customId.split('topup_modal_');
@@ -139,6 +157,18 @@ module.exports = {
     // 3. Defer reply while writing to database (Discord requirement)
     await interaction.deferReply({ ephemeral: true });
 
+    // Shop must be one of the allowed shops (checked after deferring since a cache miss reads the sheet)
+    let allowedShops;
+    try {
+      allowedShops = await sheets.getShops();
+    } catch (error) {
+      console.error('Error loading shops:', error);
+      return interaction.editReply('❌ แงง... เมมตรวจรายชื่อร้านเติมไม่ได้มิว! ผู้บุกเบิกลองใหม่อีกครั้งนะมิว~ (Database Error)');
+    }
+    if (!shopName || !allowedShops.includes(shopName)) {
+      return interaction.editReply('❌ มิว! ร้านเติมที่เลือกไม่อยู่ในรายชื่อของเมมนะ ผู้บุกเบิกลองกดเปิดฟอร์มแล้วเลือกร้านใหม่อีกครั้งนะมิว~');
+    }
+
     // 4. Write to Google Sheets
     try {
         const dateParts = finalDate.split('/');
@@ -153,7 +183,8 @@ module.exports = {
             Game_Name: gameName,
             Total_Amount: amount,
             Items_Detail: itemsStr,
-            Remark: remarkStr || ''
+            Remark: remarkStr || '',
+            Shop_Name: shopName
         };
 
         await sheets.addRecord(record);
@@ -179,7 +210,7 @@ module.exports = {
             }
         }
         
-        await interaction.editReply(`✅ เมมบันทึกความทรงจำให้เรียบร้อยแล้วมิว! ✨\nผู้บุกเบิกเปย์เกม **${gameName}** ไป **${amount} THB** (วันที่ ${finalDate})\n📝 ของที่ได้มา: ${itemsStr}`);
+        await interaction.editReply(`✅ เมมบันทึกความทรงจำให้เรียบร้อยแล้วมิว! ✨\nผู้บุกเบิกเปย์เกม **${gameName}** ไป **${amount} THB** (วันที่ ${finalDate})\n🏪 ร้านเติม: ${shopName}\n📝 ของที่ได้มา: ${itemsStr}`);
     } catch (error) {
         console.error(error);
         await interaction.editReply('❌ แงง... เมมทำความทรงจำหล่นหายมิว! บันทึกข้อมูลไม่ได้ (Database Error)');

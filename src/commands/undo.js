@@ -26,6 +26,7 @@ module.exports = {
           { name: '🎮 เกม', value: latest.game || '-', inline: true },
           { name: '💰 จำนวน', value: `${latest.amount || '0'} THB`, inline: true },
           { name: '📅 วันที่', value: latest.date || '-', inline: true },
+          { name: '🏪 ร้านเติม', value: latest.shop || '-', inline: true },
           { name: '📝 รายละเอียด', value: latest.detail || '-' }
         )
         .setFooter({ text: `ID: ${latest.id}` });

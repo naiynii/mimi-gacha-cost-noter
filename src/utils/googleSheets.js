@@ -6,6 +6,9 @@ let doc = null;
 let masterSheet = null;
 let isReady = false;
 
+const SHOPS_CACHE_TTL_MS = 60 * 1000;
+let shopsCache = null; // { shops: string[], expiresAt: number }
+
 function formatSheetDate(dateStr) {
     if (!dateStr) return '';
     
@@ -46,14 +49,57 @@ async function init() {
         
         masterSheet = doc.sheetsByTitle['Master Data'];
         if (!masterSheet) {
-            masterSheet = await doc.addSheet({ headerValues: ['ID', 'Timestamp', 'Topup_Date', 'User_ID', 'Username', 'Game_Name', 'Total_Amount', 'Items_Detail', 'Remark'], title: 'Master Data' });
+            masterSheet = await doc.addSheet({ headerValues: ['ID', 'Timestamp', 'Topup_Date', 'User_ID', 'Username', 'Game_Name', 'Total_Amount', 'Items_Detail', 'Remark', 'Shop_Name'], title: 'Master Data' });
+        }
+
+        // addRow silently drops keys that have no matching header, so fail loudly instead
+        await masterSheet.loadHeaderRow();
+        if (!masterSheet.headerValues.includes('Shop_Name')) {
+            const schemaError = new Error('Master Data sheet is missing the Shop_Name column. Run the shop migration first.');
+            schemaError.isSchemaError = true;
+            throw schemaError;
         }
         
         isReady = true;
         console.log(`Connected to Google Sheet: ${doc.title}`);
     } catch (error) {
         console.error('Error connecting to Google Sheets:', error);
+        if (error.isSchemaError) throw error;
     }
+}
+
+async function getShops() {
+    if (shopsCache && Date.now() < shopsCache.expiresAt) return [...shopsCache.shops];
+
+    await init();
+    if (!isReady || !doc) throw new Error("Google Sheets not ready.");
+
+    let shopsSheet = doc.sheetsByTitle['Shops'];
+    if (!shopsSheet) {
+        // The tab may have been added after the bot connected, so refresh the sheet list once
+        await doc.loadInfo();
+        shopsSheet = doc.sheetsByTitle['Shops'];
+    }
+    if (!shopsSheet) throw new Error('Shops sheet not found. Run the shop migration first.');
+
+    await shopsSheet.loadHeaderRow();
+    if (!shopsSheet.headerValues.includes('Shop_Name')) {
+        throw new Error('Shops sheet is missing the Shop_Name column.');
+    }
+
+    const rows = await shopsSheet.getRows();
+    const shops = [];
+    const seen = new Set();
+    for (const row of rows) {
+        const name = (row.get('Shop_Name') || '').trim();
+        if (name && !seen.has(name)) {
+            seen.add(name);
+            shops.push(name);
+        }
+    }
+
+    shopsCache = { shops, expiresAt: Date.now() + SHOPS_CACHE_TTL_MS };
+    return [...shops];
 }
 
 async function getUserGames(userId) {
@@ -98,7 +144,8 @@ async function getSummary(userId, gameFilter = null) {
                 date: formatSheetDate(row.get('Topup_Date')),
                 game: rowGame,
                 amount: row.get('Total_Amount'),
-                detail: row.get('Items_Detail')
+                detail: row.get('Items_Detail'),
+                shop: row.get('Shop_Name') || ''
             });
         }
     }
@@ -129,6 +176,7 @@ async function getLatestRecord(userId) {
         amount: latestRow.get('Total_Amount'),
         detail: latestRow.get('Items_Detail'),
         remark: latestRow.get('Remark'),
+        shop: latestRow.get('Shop_Name') || '',
     };
 }
 
@@ -148,6 +196,7 @@ async function getRecentRecords(userId, limit = 10) {
                 amount: row.get('Total_Amount'),
                 detail: row.get('Items_Detail'),
                 remark: row.get('Remark'),
+                shop: row.get('Shop_Name') || '',
             });
         }
     }
@@ -170,4 +219,4 @@ async function deleteRecord(recordId) {
     return false;
 }
 
-module.exports = { init, getUserGames, addRecord, getSummary, getLatestRecord, getRecentRecords, deleteRecord };
+module.exports = { init, getShops, getUserGames, addRecord, getSummary, getLatestRecord, getRecentRecords, deleteRecord };

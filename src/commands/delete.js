@@ -21,7 +21,7 @@ module.exports = {
       const options = records.map((record) => {
         // Discord select menu label max 100 chars, description max 100 chars
         const label = `${record.date} - ${record.game} - ${record.amount} THB`;
-        const description = (record.detail || '-').substring(0, 100);
+        const description = (record.shop ? `🏪 ${record.shop} | ${record.detail || '-'}` : (record.detail || '-')).substring(0, 100);
 
         return {
           label: label.substring(0, 100),
@@ -72,6 +72,7 @@ module.exports = {
           { name: '🎮 เกม', value: selected.game || '-', inline: true },
           { name: '💰 จำนวน', value: `${selected.amount || '0'} THB`, inline: true },
           { name: '📅 วันที่', value: selected.date || '-', inline: true },
+          { name: '🏪 ร้านเติม', value: selected.shop || '-', inline: true },
           { name: '📝 รายละเอียด', value: selected.detail || '-' }
         )
         .setFooter({ text: `ID: ${selected.id}` });

@@ -1,4 +1,4 @@
-const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+const { SlashCommandBuilder, EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, ModalBuilder, TextInputBuilder, TextInputStyle, LabelBuilder, StringSelectMenuBuilder } = require('discord.js');
 const vision = require('@google-cloud/vision');
 const path = require('path');
 const sheets = require('../utils/googleSheets');
@@ -140,6 +140,18 @@ module.exports = {
      const dateStr = parts[2].replace(/-/g, '/');
      const gameName = decodeURIComponent(encodedGameName);
 
+     // Load the shop list before building the modal (cached for 60s so this stays within Discord's 3s limit)
+     let shops;
+     try {
+       shops = await sheets.getShops();
+     } catch (error) {
+       console.error('Error loading shops:', error);
+       return interaction.reply({ content: '❌ แงง... เมมเปิดรายชื่อร้านเติมไม่ได้มิว! ผู้บุกเบิกลองกดปุ่มใหม่อีกครั้งนะมิว~ (Database Error)', ephemeral: true });
+     }
+     if (shops.length === 0) {
+       return interaction.reply({ content: '❌ มิว! เมมยังไม่มีรายชื่อร้านเติมเลย ผู้บุกเบิกช่วยเพิ่มร้านลงในชีตก่อนนะมิว~', ephemeral: true });
+     }
+
      // We will reuse the 'topup_modal_' prefix so it triggers topup.js saving logic!
      const modal = new ModalBuilder()
       .setCustomId(`topup_modal_${encodedGameName}|${interaction.id}`)
@@ -147,7 +159,6 @@ module.exports = {
 
     const amountInput = new TextInputBuilder()
       .setCustomId('input_amount')
-      .setLabel('จำนวนเงินที่เปย์ไป (THB)')
       .setStyle(TextInputStyle.Short)
       .setRequired(true);
     
@@ -157,30 +168,36 @@ module.exports = {
 
     const dateInput = new TextInputBuilder()
       .setCustomId('input_date')
-      .setLabel('วันที่ทำการเติม')
       .setStyle(TextInputStyle.Short)
       .setValue(dateStr)
       .setRequired(false);
 
     const itemsInput = new TextInputBuilder()
       .setCustomId('input_items')
-      .setLabel('รายละเอียดของที่ได้มา')
       .setStyle(TextInputStyle.Paragraph)
       .setPlaceholder('เช่น พรแห่งดวงจันทร์ 150, แพ็กใหญ่ 3550')
       .setRequired(true);
 
     const remarkInput = new TextInputBuilder()
       .setCustomId('input_remark')
-      .setLabel('หมายเหตุเพิ่มเติม (ถ้ามี)')
       .setStyle(TextInputStyle.Short)
       .setPlaceholder('บันทึกความรู้สึกเพิ่มเติมให้เมมจดได้นะมิว!')
       .setRequired(false);
 
-    modal.addComponents(
-      new ActionRowBuilder().addComponents(amountInput),
-      new ActionRowBuilder().addComponents(dateInput),
-      new ActionRowBuilder().addComponents(itemsInput),
-      new ActionRowBuilder().addComponents(remarkInput)
+    // 5. Shop (no default option, so the user must pick one)
+    const shopSelect = new StringSelectMenuBuilder()
+      .setCustomId('input_shop')
+      .setPlaceholder('เลือกร้านที่ผู้บุกเบิกเติมมาให้เมมหน่อยนะมิว~')
+      .setRequired(true)
+      .addOptions(shops.slice(0, 25).map(shop => ({ label: shop, value: shop })));
+
+    // Text inputs inside ActionRows are deprecated in discord.js 14.26, so every field goes in a Label
+    modal.addLabelComponents(
+      new LabelBuilder().setLabel('จำนวนเงินที่เปย์ไป (THB)').setTextInputComponent(amountInput),
+      new LabelBuilder().setLabel('วันที่ทำการเติม').setTextInputComponent(dateInput),
+      new LabelBuilder().setLabel('รายละเอียดของที่ได้มา').setTextInputComponent(itemsInput),
+      new LabelBuilder().setLabel('หมายเหตุเพิ่มเติม (ถ้ามี)').setTextInputComponent(remarkInput),
+      new LabelBuilder().setLabel('ร้านเติม').setStringSelectMenuComponent(shopSelect)
     );
 
     // Discord allows showing a modal in response to a button click!

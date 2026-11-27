@@ -72,7 +72,8 @@ module.exports = {
             let historyText = '';
             for (const item of recent) {
                 const gameLabel = gameFilter ? '' : `[${item.game}] `;
-                historyText += `• ${item.date} - ${gameLabel}**${item.amount || '0'} THB**\n  └ *${item.detail}*\n`;
+                const shopLabel = item.shop ? ` · 🏪 ${item.shop}` : '';
+                historyText += `• ${item.date} - ${gameLabel}**${item.amount || '0'} THB**${shopLabel}\n  └ *${item.detail}*\n`;
             }
             embed.addFields({ name: '📝 ความทรงจำล่าสุดที่เมมจดไว้', value: historyText });
         } else {
