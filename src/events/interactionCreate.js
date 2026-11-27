@@ -55,5 +55,51 @@ module.exports = {
         }
       }
     }
+
+    // ======== BUTTONS ========
+    else if (interaction.isButton()) {
+      try {
+        // Route button interactions by customId prefix to the appropriate command
+        let command = null;
+        if (interaction.customId.startsWith('undo_')) {
+          command = interaction.client.commands.get('undo');
+        } else if (interaction.customId.startsWith('delete_')) {
+          command = interaction.client.commands.get('delete');
+        } else if (interaction.customId.startsWith('slip_confirm_')) {
+          command = interaction.client.commands.get('topup_slip');
+        }
+
+        if (command && command.executeButton) {
+          await command.executeButton(interaction);
+        }
+      } catch (error) {
+        console.error(`Error executing button ${interaction.customId}`);
+        console.error(error);
+        if (!interaction.replied && !interaction.deferred) {
+          await interaction.reply({ content: '❌ เกิดข้อผิดพลาดมิว! (Button Error)', ephemeral: true });
+        }
+      }
+    }
+
+    // ======== SELECT MENUS ========
+    else if (interaction.isStringSelectMenu()) {
+      try {
+        let command = null;
+        if (interaction.customId.startsWith('delete_')) {
+          command = interaction.client.commands.get('delete');
+        }
+
+        if (command && command.executeSelectMenu) {
+          await command.executeSelectMenu(interaction);
+        }
+      } catch (error) {
+        console.error(`Error executing select menu ${interaction.customId}`);
+        console.error(error);
+        if (!interaction.replied && !interaction.deferred) {
+          await interaction.reply({ content: '❌ เกิดข้อผิดพลาดมิว! (Select Menu Error)', ephemeral: true });
+        }
+      }
+    }
 	},
 };
+

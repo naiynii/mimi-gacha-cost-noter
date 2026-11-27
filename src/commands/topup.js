@@ -32,16 +32,16 @@ module.exports = {
   async execute(interaction) {
     const gameName = interaction.options.getString('game');
     
-    // Safely truncate game name to fit Discord's 100 char limit for customId (topup_modal_ is 12 chars)
+    // Safely truncate game name to fit Discord's 100 char limit for customId (topup_modal_ is 12 chars, and |${interaction.id} is ~20 chars)
     // Convert to array to handle emojis (surrogate pairs) properly without cutting them in half
     let chars = Array.from(gameName);
-    while (encodeURIComponent(chars.join('')).length > 85) {
+    while (encodeURIComponent(chars.join('')).length > 65) {
       chars.pop();
     }
     const encodedGameName = encodeURIComponent(chars.join(''));
 
     const modal = new ModalBuilder()
-      .setCustomId(`topup_modal_${encodedGameName}`)
+      .setCustomId(`topup_modal_${encodedGameName}|${interaction.id}`)
       .setTitle('ฟอร์มบันทึกความทรงจำของเมม 📝');
 
     // 1. Total Amount
@@ -55,9 +55,9 @@ module.exports = {
     // 2. Date
     const dateInput = new TextInputBuilder()
       .setCustomId('input_date')
-      .setLabel('วันที่ (DD/MM/YYYY)')
+      .setLabel('วันที่ทำการเติม')
       .setStyle(TextInputStyle.Short)
-      .setPlaceholder('เว้นว่างไว้สำหรับวันนี้มิว! (เช่น 12/04/2026)')
+      .setPlaceholder('เว้นว่างไว้สำหรับวันนี้มิว! (เช่น 5/9/26 หรือ 12/04/2026)')
       .setRequired(false);
 
     // 3. Items Detail
@@ -96,7 +96,8 @@ module.exports = {
     
     // Extract game name from the custom ID
     const customIdParts = interaction.customId.split('topup_modal_');
-    const gameName = decodeURIComponent(customIdParts[1]);
+    const payload = customIdParts[1].split('|');
+    const gameName = decodeURIComponent(payload[0]);
 
     // 2. Validation
     const amount = parseFloat(amountStr);
@@ -110,10 +111,29 @@ module.exports = {
       const today = new Date();
       finalDate = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`;
     } else {
-      const dateRegex = /^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[012])\/\d{4}$/;
-      if (!dateRegex.test(finalDate)) {
-        return interaction.reply({ content: '❌ รูปแบบวันที่ไม่ถูกต้องมิว! รบกวนใช้รูปแบบ DD/MM/YYYY นะ (เช่น 12/04/2026)', ephemeral: true });
+      // Support flexible formats: D/M/YY, DD/MM/YYYY, etc.
+      const dateRegex = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/;
+      const match = finalDate.match(dateRegex);
+      if (!match) {
+        return interaction.reply({ content: '❌ รูปแบบวันที่ไม่ถูกต้องมิว! รบกวนใช้รูปแบบ DD/MM/YYYY หรือ D/M/YY นะ (เช่น 12/04/2026 หรือ 5/9/26)', ephemeral: true });
       }
+
+      const day = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10);
+      let year = parseInt(match[3], 10);
+
+      // Convert 2-digit year to 4-digit (assume 2000s)
+      if (year < 100) {
+        year += 2000;
+      }
+
+      // Validate ranges
+      if (day < 1 || day > 31 || month < 1 || month > 12 || year < 2000 || year > 2099) {
+        return interaction.reply({ content: '❌ วันที่ไม่ถูกต้องมิว! วันต้องอยู่ระหว่าง 1-31 เดือน 1-12 นะ (เช่น 12/04/2026 หรือ 5/9/26)', ephemeral: true });
+      }
+
+      // Normalize to DD/MM/YYYY
+      finalDate = `${String(day).padStart(2, '0')}/${String(month).padStart(2, '0')}/${year}`;
     }
 
     // 3. Defer reply while writing to database (Discord requirement)
@@ -121,10 +141,13 @@ module.exports = {
 
     // 4. Write to Google Sheets
     try {
+        const dateParts = finalDate.split('/');
+        const formattedDateForSheet = `${dateParts[2]}-${dateParts[1]}-${dateParts[0]}`;
+
         const record = {
             ID: uuidv4(),
             Timestamp: new Date().toISOString(),
-            Topup_Date: finalDate,
+            Topup_Date: formattedDateForSheet,
             User_ID: interaction.user.id,
             Username: interaction.user.username,
             Game_Name: gameName,
@@ -134,6 +157,27 @@ module.exports = {
         };
 
         await sheets.addRecord(record);
+        
+        // Disable the slip confirm button if this was triggered from a slip confirmation message
+        if (interaction.message) {
+            try {
+                const originalComponents = interaction.message.components;
+                const updatedRows = originalComponents.map(row => {
+                    const updatedComponents = row.components.map(component => {
+                        if (component.type === 2) { // 2 is Button
+                            return ButtonBuilder.from(component)
+                                .setDisabled(true)
+                                .setLabel('บันทึกเรียบร้อยแล้วมิว! ✅');
+                        }
+                        return component;
+                    });
+                    return new ActionRowBuilder().addComponents(updatedComponents);
+                });
+                await interaction.message.edit({ components: updatedRows });
+            } catch (err) {
+                console.error('Failed to disable slip confirm button:', err);
+            }
+        }
         
         await interaction.editReply(`✅ เมมบันทึกความทรงจำให้เรียบร้อยแล้วมิว! ✨\nผู้บุกเบิกเปย์เกม **${gameName}** ไป **${amount} THB** (วันที่ ${finalDate})\n📝 ของที่ได้มา: ${itemsStr}`);
     } catch (error) {

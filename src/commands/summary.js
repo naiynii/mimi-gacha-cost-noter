@@ -39,14 +39,40 @@ module.exports = {
             .setAuthor({ name: interaction.user.username, iconURL: interaction.user.displayAvatarURL() })
             .addFields({ name: '✨ ยอดรวมความทรงจำ (Total Spent)', value: `**${data.total.toLocaleString()} THB**`, inline: false });
             
-        // Show up to 5 recent transactions
+        // Sort items by date descending (DD/MM/YYYY format)
         if (data.items.length > 0) {
-            // Get last 5 items
-            const recent = data.items.slice(-5);
+            // Helper to parse DD/MM/YYYY
+            const parseDate = (dStr) => {
+                if (!dStr) return 0;
+                const parts = dStr.split('/');
+                if (parts.length === 3) {
+                    let year = parseInt(parts[2], 10);
+                    if (year < 100) year += 2000;
+                    return new Date(year, parts[1] - 1, parts[0]).getTime();
+                }
+                return 0;
+            };
+
+            // Pre-calculate parsed dates and store original index for stable sort (newest insertion first on ties)
+            const mappedItems = data.items.map((item, index) => ({
+                item,
+                parsedDate: parseDate(item.date),
+                index
+            }));
+
+            mappedItems.sort((a, b) => {
+                if (b.parsedDate !== a.parsedDate) {
+                    return b.parsedDate - a.parsedDate; // Date descending
+                }
+                return b.index - a.index; // Newest insertion first on same date
+            });
+
+            // Get top 5 newest items
+            const recent = mappedItems.slice(0, 5).map(m => m.item);
             let historyText = '';
             for (const item of recent) {
                 const gameLabel = gameFilter ? '' : `[${item.game}] `;
-                historyText += `• ${item.date} - ${gameLabel}**${item.amount} THB**\n  └ *${item.detail}*\n`;
+                historyText += `• ${item.date} - ${gameLabel}**${item.amount || '0'} THB**\n  └ *${item.detail}*\n`;
             }
             embed.addFields({ name: '📝 ความทรงจำล่าสุดที่เมมจดไว้', value: historyText });
         } else {
